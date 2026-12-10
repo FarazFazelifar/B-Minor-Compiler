@@ -1,0 +1,61 @@
+#pragma once
+
+#include "ast.h"
+
+#include <string>
+#include <vector>
+
+using namespace std;
+
+// B-Minor type system
+struct Type {
+    string base;    // integer | boolean | char | string | array | void | function | unknown
+    long long size; // element count when base == "array"
+    string elem;    // element type when base == "array" (elements are always atomic)
+    Type() : base("unknown"), size(0) {}
+    bool isArray() const {
+        return base == "array";
+    }
+    bool isUnknown() const {
+        return base == "unknown";
+    }
+    bool operator==(const Type &o) const {
+        return base == o.base && size == o.size && elem == o.elem;
+    }
+    string str() const;
+};
+
+enum class SymbolKind { Variable, Function, Parameter };
+
+struct Symbol {
+    string name;
+    SymbolKind kind = SymbolKind::Variable;
+    Type type;                    // declared type; functions: return type
+    vector<string> paramNames;    // functions only
+    vector<Type> paramTypes;      // functions only
+    int defLine = 0, defCol = 0;  // declaration location
+    vector<pair<int, int>> refs;  // (line, column) of every use
+    bool isInitialized = false;   // assigned or zero-initialized
+    bool isUsed = false;          // read at least once
+    bool isPrototype = false;     // function introduced by a prototype only
+    bool isDefined = false;       // function body seen
+};
+
+struct Scope {
+    Scope *parent = nullptr;
+    vector<Scope *> children;
+    vector<Symbol> syms;
+    int depth = 0;
+    int beginLine = 0, beginCol = 0; // position where the scope opens
+    string owner;                    // "global" | function name | "block"
+    Symbol *find(const string &name);
+    bool declare(Symbol s); // false when the name already exists in this scope
+};
+
+// Structured diagnostic; the single reporting format of every phase
+struct Diag {
+    string severity; // error | warning | info
+    string message;
+    string file;
+    int line = 0, column = 0, length = 0;
+};
