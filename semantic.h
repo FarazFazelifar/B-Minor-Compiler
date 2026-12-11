@@ -59,3 +59,19 @@ struct Diag {
     string file;
     int line = 0, column = 0, length = 0;
 };
+
+// Phase 2 semantic analyzer: symbol table, type checking, diagnostics
+class Analyzer {
+  public:
+    Analyzer(const vector<Token> &tokens, const vector<Error> &phaseErrors, string file);
+    void run(Node *prog);
+    const vector<Diag> &diags() const {
+        return diags_;
+    }
+
+  private:
+    int lengthAt(int line, int col) const;
+    const vector<Token> &tokens_;
+    string file_;
+    vector<Diag> diags_;
+};

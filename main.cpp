@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "ast.h"
+#include "semantic.h"
 
 using namespace std;
 
@@ -779,8 +780,9 @@ int main(int argc, char **argv) {
     if (argc > 1) {
         mode = argv[1];
     }
-    if (argc > 3 || (mode != "tokens" && mode != "ast" && mode != "html" && mode != "ansi")) {
-        cerr << "usage: bminor <tokens|ast|html|ansi> [file]\n";
+    if (argc > 3 || (mode != "tokens" && mode != "ast" && mode != "html" && mode != "ansi" &&
+                     mode != "check")) {
+        cerr << "usage: bminor <tokens|ast|html|ansi|check> [file]\n";
         return 2;
     }
     if (argc > 2) {
@@ -821,6 +823,13 @@ int main(int argc, char **argv) {
     // Diagnostics
     vector<Error> errs = lx.errors;
     errs.insert(errs.end(), p.errors.begin(), p.errors.end());
+    // Semantic analysis (phase 2)
+    vector<Diag> semDiags;
+    if (mode == "check") {
+        Analyzer an(ts, errs, file);
+        an.run(ast.get());
+        semDiags = an.diags();
+    }
     unordered_set<int> bad;
     for (auto &e : errs) {
         for (auto &t : ts) {
@@ -840,6 +849,25 @@ int main(int argc, char **argv) {
         }
     } else if (mode == "ast") {
         json(ast.get());
+    } else if (mode == "check") {
+        cout << "{\"file\":";
+        jsonString(file);
+        cout << ",\"diagnostics\":[";
+        for (size_t j = 0; j < semDiags.size(); ++j) {
+            if (j) {
+                cout << ",";
+            }
+            const Diag &d = semDiags[j];
+            cout << "{\"severity\":";
+            jsonString(d.severity);
+            cout << ",\"message\":";
+            jsonString(d.message);
+            cout << ",\"file\":";
+            jsonString(d.file);
+            cout << ",\"line\":" << d.line << ",\"column\":" << d.column << ",\"length\":"
+                 << d.length << "}";
+        }
+        cout << "]}";
     } else if (mode == "ansi") {
         unordered_set<int> calls, decls;
         markCalls(ast.get(), calls, decls);
@@ -921,6 +949,14 @@ int main(int argc, char **argv) {
         cout << esc(src.substr(at)) << "</pre></body></html>";
     }
     // Error reporting
+    if (mode == "check") {
+        for (auto &d : semDiags) {
+            if (d.severity == "error") {
+                return 1;
+            }
+        }
+        return 0;
+    }
     for (auto &e : errs) {
         cerr << e.file << ":" << e.line << ":" << e.col << ": error: " << e.msg << "\n";
     }
