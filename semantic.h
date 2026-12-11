@@ -71,7 +71,11 @@ class Analyzer {
 
   private:
     int lengthAt(int line, int col) const;
+    void scanDeclarations(Node *prog);
+    Type typeFromNode(const Node *n) const;
+    void diag(int line, int col, int length, const string &severity, const string &message);
     const vector<Token> &tokens_;
     string file_;
     vector<Diag> diags_;
+    Scope global_;
 };
