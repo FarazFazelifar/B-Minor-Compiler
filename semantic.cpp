@@ -2,6 +2,8 @@
 
 Analyzer::Analyzer(const vector<Token> &tokens, const vector<Error> &phaseErrors, string file)
     : tokens_(tokens), file_(move(file)) {
+    global_.owner = "global";
+    cur_ = &global_;
     // Lexer and parser errors become part of the unified diagnostic system
     for (auto &e : phaseErrors) {
         Diag d;
@@ -71,6 +73,23 @@ void Analyzer::scanDeclarations(Node *prog) {
     }
     for (auto &k : prog->kids) {
         Node *n = k.get();
+        if (n->kind == "VarDecl" && n->kids.size() >= 2) {
+            Symbol s;
+            s.name = n->value;
+            s.kind = SymbolKind::Variable;
+            s.type = typeFromNode(n->kids[1].get());
+            s.defLine = n->line;
+            s.defCol = n->col;
+            s.defStart = n->start;
+            s.isInitialized = n->kids.size() >= 3;
+            if (!global_.find(s.name)) {
+                global_.declare(move(s));
+            } else {
+                diag(n->line, n->col, n->end - n->start, "error",
+                     "'" + s.name + "' is already declared in this scope");
+            }
+            continue;
+        }
         if (n->kind != "FuncDecl" || n->kids.size() < 2) {
             continue;
         }
@@ -91,6 +110,7 @@ void Analyzer::scanDeclarations(Node *prog) {
         s.isPrototype = !s.isDefined;
         s.defLine = n->line;
         s.defCol = n->col;
+        s.defStart = n->start;
         Symbol *old = global_.find(s.name);
         if (!old) {
             global_.declare(move(s));
@@ -124,8 +144,105 @@ void Analyzer::scanDeclarations(Node *prog) {
     }
 }
 
+Scope *Analyzer::pushScope(const string &owner, const Node &at) {
+    auto s = make_unique<Scope>();
+    s->parent = cur_;
+    s->depth = cur_->depth + 1;
+    s->owner = owner;
+    s->beginLine = at.line;
+    s->beginCol = at.col;
+    Scope *raw = s.get();
+    cur_->children.push_back(raw);
+    scopePool_.push_back(move(s));
+    cur_ = raw;
+    return raw;
+}
+
+void Analyzer::popScope() {
+    cur_ = cur_->parent;
+}
+
+// Pass 2: enter every function body in source order, building the lexical scopes
+void Analyzer::resolveProgram(Node *prog) {
+    if (!prog) {
+        return;
+    }
+    for (auto &k : prog->kids) {
+        Node *n = k.get();
+        if (n->kind != "FuncDecl" || n->kids.size() < 2) {
+            continue;
+        }
+        Node *body = nullptr;
+        for (size_t j = 2; j < n->kids.size(); ++j) {
+            if (n->kids[j]->kind != "Parameter") {
+                body = n->kids[j].get();
+            }
+        }
+        if (!body) {
+            continue; // prototype without a body
+        }
+        pushScope(n->value, *n);
+        for (size_t j = 2; j < n->kids.size(); ++j) {
+            Node *p = n->kids[j].get();
+            if (p->kind != "Parameter") {
+                continue;
+            }
+            Symbol ps;
+            ps.name = p->value;
+            ps.kind = SymbolKind::Parameter;
+            ps.type = typeFromNode(p->kids.empty() ? nullptr : p->kids[0].get());
+            ps.isInitialized = true;
+            ps.defLine = p->line;
+            ps.defCol = p->col;
+            ps.defStart = p->start;
+            string nm = ps.name;
+            if (!cur_->declare(move(ps))) {
+                diag(p->line, p->col, p->end - p->start, "error",
+                     "duplicate parameter '" + nm + "'");
+            }
+        }
+        resolveNode(body);
+        popScope();
+    }
+}
+
+// Walk statements, opening a scope for every block and registering local declarations
+void Analyzer::resolveNode(Node *n) {
+    if (!n) {
+        return;
+    }
+    if (n->kind == "BlockStmt") {
+        pushScope("block", *n);
+        for (auto &k : n->kids) {
+            resolveNode(k.get());
+        }
+        popScope();
+        return;
+    }
+    if (n->kind == "VarDecl" && n->kids.size() >= 2) {
+        Symbol s;
+        s.name = n->value;
+        s.kind = SymbolKind::Variable;
+        s.type = typeFromNode(n->kids[1].get());
+        s.defLine = n->line;
+        s.defCol = n->col;
+        s.defStart = n->start;
+        s.isInitialized = n->kids.size() >= 3;
+        string nm = s.name;
+        if (!cur_->declare(move(s))) {
+            diag(n->line, n->col, n->end - n->start, "error",
+                 "'" + nm + "' is already declared in this scope");
+        }
+        return;
+    }
+    for (auto &k : n->kids) {
+        resolveNode(k.get());
+    }
+}
+
 void Analyzer::run(Node *prog) {
     scanDeclarations(prog);
+    resolveProgram(prog);
 }
 
 string Type::str() const {

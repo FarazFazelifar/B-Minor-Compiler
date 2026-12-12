@@ -34,6 +34,7 @@ struct Symbol {
     vector<string> paramNames;    // functions only
     vector<Type> paramTypes;      // functions only
     int defLine = 0, defCol = 0;  // declaration location
+    int defStart = -1;            // source offset of the declaration, for use-before-declaration
     vector<pair<int, int>> refs;  // (line, column) of every use
     bool isInitialized = false;   // assigned or zero-initialized
     bool isUsed = false;          // read at least once
@@ -72,10 +73,16 @@ class Analyzer {
   private:
     int lengthAt(int line, int col) const;
     void scanDeclarations(Node *prog);
+    void resolveProgram(Node *prog);
+    void resolveNode(Node *n);
+    Scope *pushScope(const string &owner, const Node &at);
+    void popScope();
     Type typeFromNode(const Node *n) const;
     void diag(int line, int col, int length, const string &severity, const string &message);
     const vector<Token> &tokens_;
     string file_;
     vector<Diag> diags_;
     Scope global_;
+    vector<unique_ptr<Scope>> scopePool_;
+    Scope *cur_ = nullptr;
 };
