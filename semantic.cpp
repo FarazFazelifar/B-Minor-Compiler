@@ -166,6 +166,18 @@ Symbol *Analyzer::resolveIdent(const Node &id) {
     return nullptr;
 }
 
+// An inner declaration reusing an outer name shadows it; that is a warning,
+// while redeclaring the same name in the same scope is an error
+void Analyzer::checkShadow(const string &name, const Node &at) {
+    for (Scope *s = cur_->parent; s; s = s->parent) {
+        if (s->find(name)) {
+            diag(at.line, at.col, at.end - at.start, "warning",
+                 "'" + name + "' shadows a name from an outer scope");
+            return;
+        }
+    }
+}
+
 Scope *Analyzer::pushScope(const string &owner, const Node &at) {
     auto s = make_unique<Scope>();
     s->parent = cur_;
@@ -222,6 +234,7 @@ void Analyzer::resolveProgram(Node *prog) {
             ps.defCol = p->col;
             ps.defStart = p->start;
             string nm = ps.name;
+            checkShadow(nm, *p);
             if (!cur_->declare(move(ps))) {
                 diag(p->line, p->col, p->end - p->start, "error",
                      "duplicate parameter '" + nm + "'");
@@ -255,6 +268,7 @@ void Analyzer::resolveNode(Node *n) {
         s.defStart = n->start;
         s.isInitialized = n->kids.size() >= 3;
         string nm = s.name;
+        checkShadow(nm, *n);
         if (!cur_->declare(move(s))) {
             diag(n->line, n->col, n->end - n->start, "error",
                  "'" + nm + "' is already declared in this scope");
