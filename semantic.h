@@ -77,6 +77,7 @@ class Analyzer {
     void resolveNode(Node *n);
     Scope *pushScope(const string &owner, const Node &at);
     void popScope();
+    Symbol *resolveIdent(const Node &id);
     Type typeFromNode(const Node *n) const;
     void diag(int line, int col, int length, const string &severity, const string &message);
     const vector<Token> &tokens_;

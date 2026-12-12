@@ -144,6 +144,28 @@ void Analyzer::scanDeclarations(Node *prog) {
     }
 }
 
+// Resolve one identifier through the full scope chain, innermost scope first
+Symbol *Analyzer::resolveIdent(const Node &id) {
+    for (Scope *s = cur_; s; s = s->parent) {
+        Symbol *sym = s->find(id.value);
+        if (!sym) {
+            continue;
+        }
+        // Functions may be referenced before their definition; global variables
+        // collecting in the first pass does not make use-before-declaration legal
+        if (s == &global_ && sym->kind != SymbolKind::Function && id.start < sym->defStart) {
+            diag(id.line, id.col, id.end - id.start, "error",
+                 "use of '" + id.value + "' before its declaration");
+            return sym;
+        }
+        sym->refs.push_back({id.line, id.col});
+        sym->isUsed = true;
+        return sym;
+    }
+    diag(id.line, id.col, id.end - id.start, "error", "undeclared symbol '" + id.value + "'");
+    return nullptr;
+}
+
 Scope *Analyzer::pushScope(const string &owner, const Node &at) {
     auto s = make_unique<Scope>();
     s->parent = cur_;
@@ -169,6 +191,10 @@ void Analyzer::resolveProgram(Node *prog) {
     }
     for (auto &k : prog->kids) {
         Node *n = k.get();
+        if (n->kind == "VarDecl" && n->kids.size() >= 3) {
+            resolveNode(n->kids[2].get()); // global initializers, in source order
+            continue;
+        }
         if (n->kind != "FuncDecl" || n->kids.size() < 2) {
             continue;
         }
@@ -233,6 +259,13 @@ void Analyzer::resolveNode(Node *n) {
             diag(n->line, n->col, n->end - n->start, "error",
                  "'" + nm + "' is already declared in this scope");
         }
+        if (n->kids.size() >= 3) {
+            resolveNode(n->kids[2].get()); // the initializer sees the new declaration
+        }
+        return;
+    }
+    if (n->kind == "Identifier") {
+        resolveIdent(*n);
         return;
     }
     for (auto &k : n->kids) {
