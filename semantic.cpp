@@ -280,6 +280,58 @@ Type Analyzer::typeOf(Node *n) {
         }
     } else if (n->kind == "GroupExpr" && !n->kids.empty()) {
         t = typeOf(n->kids[0].get());
+    } else if (n->kind == "UnaryExpr" && !n->kids.empty()) {
+        Type o = typeOf(n->kids[0].get());
+        Node &at = *n->kids[0];
+        if (n->value == "!") {
+            if (!o.isUnknown() && o.base != "boolean") {
+                diag(at.line, at.col, at.end - at.start, "error",
+                     "'!' requires a boolean operand, got " + o.str());
+            }
+            t.base = "boolean";
+        } else {
+            if (!o.isUnknown() && o.base != "integer") {
+                diag(at.line, at.col, at.end - at.start, "error",
+                     "unary '" + n->value + "' requires an integer operand, got " + o.str());
+            }
+            t.base = "integer";
+        }
+    } else if ((n->kind == "BinaryExpr" || n->kind == "PowerExpr") && n->kids.size() >= 2) {
+        Type a = typeOf(n->kids[0].get());
+        Type b = typeOf(n->kids[1].get());
+        const string op = n->value;
+        Node &at = *n->kids[0];
+        bool arith = op == "+" || op == "-" || op == "*" || op == "/" || op == "%" || op == "^";
+        bool ordering = op == "<" || op == ">" || op == "<=" || op == ">=";
+        bool logical = op == "&&" || op == "||";
+        if (arith || ordering) {
+            // B-Minor has no implicit conversions; ordering applies to integers only
+            if (!a.isUnknown() && !b.isUnknown() && !(a.base == "integer" && b.base == "integer")) {
+                diag(at.line, at.col, at.end - at.start, "error",
+                     "'" + op + "' requires integer operands, got " + a.str() + " and " +
+                         b.str());
+            }
+            t.base = ordering ? "boolean" : "integer";
+        } else if (logical) {
+            if (!a.isUnknown() && !b.isUnknown() && !(a.base == "boolean" && b.base == "boolean")) {
+                diag(at.line, at.col, at.end - at.start, "error",
+                     "'" + op + "' requires boolean operands, got " + a.str() + " and " +
+                         b.str());
+            }
+            t.base = "boolean";
+        } else if (op == "==" || op == "!=") {
+            if (!a.isUnknown() && !b.isUnknown()) {
+                if (a != b) {
+                    diag(at.line, at.col, at.end - at.start, "error",
+                         "'" + op + "' requires operands of the same type, got " + a.str() +
+                             " and " + b.str());
+                } else if (a.base == "array" || a.base == "void" || a.base == "function") {
+                    diag(at.line, at.col, at.end - at.start, "error",
+                         "'" + op + "' is not defined for " + a.str());
+                }
+            }
+            t.base = "boolean";
+        }
     } else {
         // Kinds whose rules come in later passes still resolve their contents
         for (auto &k : n->kids) {

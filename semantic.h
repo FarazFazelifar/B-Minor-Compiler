@@ -22,6 +22,9 @@ struct Type {
     bool operator==(const Type &o) const {
         return base == o.base && size == o.size && elem == o.elem;
     }
+    bool operator!=(const Type &o) const {
+        return !(*this == o);
+    }
     string str() const;
 };
 
