@@ -867,7 +867,9 @@ int main(int argc, char **argv) {
             cout << ",\"line\":" << d.line << ",\"column\":" << d.column << ",\"length\":"
                  << d.length << "}";
         }
-        cout << "]}";
+        cout << "],\"ast\":";
+        json(ast.get());
+        cout << "}";
     } else if (mode == "ansi") {
         unordered_set<int> calls, decls;
         markCalls(ast.get(), calls, decls);

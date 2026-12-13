@@ -1,5 +1,13 @@
 #include "semantic.h"
 
+static bool isExpression(const string &kind) {
+    return kind == "Identifier" || kind == "Literal" || kind == "GroupExpr" ||
+           kind == "UnaryExpr" || kind == "BinaryExpr" || kind == "PowerExpr" ||
+           kind == "AssignExpr" || kind == "CallExpr" || kind == "IndexExpr" ||
+           kind == "PostfixExpr" || kind == "ArrayInit" || kind == "EmptyExpr" ||
+           kind == "Error";
+}
+
 Analyzer::Analyzer(const vector<Token> &tokens, const vector<Error> &phaseErrors, string file)
     : tokens_(tokens), file_(move(file)) {
     global_.owner = "global";
@@ -204,7 +212,7 @@ void Analyzer::resolveProgram(Node *prog) {
     for (auto &k : prog->kids) {
         Node *n = k.get();
         if (n->kind == "VarDecl" && n->kids.size() >= 3) {
-            resolveNode(n->kids[2].get()); // global initializers, in source order
+            typeOf(n->kids[2].get()); // global initializers, in source order
             continue;
         }
         if (n->kind != "FuncDecl" || n->kids.size() < 2) {
@@ -245,6 +253,43 @@ void Analyzer::resolveProgram(Node *prog) {
     }
 }
 
+// Compute and annotate the type of an expression node
+Type Analyzer::typeOf(Node *n) {
+    Type t;
+    if (!n) {
+        return t;
+    }
+    if (n->kind == "Literal") {
+        if (n->value == "true" || n->value == "false") {
+            t.base = "boolean";
+        } else if (!n->value.empty() && n->value[0] == '\'') {
+            t.base = "char";
+        } else if (!n->value.empty() && n->value[0] == '"') {
+            t.base = "string";
+        } else {
+            t.base = "integer";
+        }
+    } else if (n->kind == "Identifier") {
+        Symbol *s = resolveIdent(*n);
+        if (s) {
+            if (s->kind == SymbolKind::Function) {
+                t.base = "function"; // functions are not first-class values
+            } else {
+                t = s->type;
+            }
+        }
+    } else if (n->kind == "GroupExpr" && !n->kids.empty()) {
+        t = typeOf(n->kids[0].get());
+    } else {
+        // Kinds whose rules come in later passes still resolve their contents
+        for (auto &k : n->kids) {
+            typeOf(k.get());
+        }
+    }
+    n->type_annotation = t.str();
+    return t;
+}
+
 // Walk statements, opening a scope for every block and registering local declarations
 void Analyzer::resolveNode(Node *n) {
     if (!n) {
@@ -274,12 +319,12 @@ void Analyzer::resolveNode(Node *n) {
                  "'" + nm + "' is already declared in this scope");
         }
         if (n->kids.size() >= 3) {
-            resolveNode(n->kids[2].get()); // the initializer sees the new declaration
+            typeOf(n->kids[2].get()); // the initializer sees the new declaration
         }
         return;
     }
-    if (n->kind == "Identifier") {
-        resolveIdent(*n);
+    if (isExpression(n->kind)) {
+        typeOf(n);
         return;
     }
     for (auto &k : n->kids) {

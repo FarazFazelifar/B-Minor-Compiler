@@ -79,6 +79,7 @@ class Analyzer {
     void popScope();
     Symbol *resolveIdent(const Node &id);
     void checkShadow(const string &name, const Node &at);
+    Type typeOf(Node *n);
     Type typeFromNode(const Node *n) const;
     void diag(int line, int col, int length, const string &severity, const string &message);
     const vector<Token> &tokens_;
