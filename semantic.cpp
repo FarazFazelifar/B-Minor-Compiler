@@ -152,8 +152,9 @@ void Analyzer::scanDeclarations(Node *prog) {
     }
 }
 
-// Resolve one identifier through the full scope chain, innermost scope first
-Symbol *Analyzer::resolveIdent(const Node &id) {
+// Resolve one identifier through the full scope chain, innermost scope first.
+// `read` distinguishes uses that read the value from plain assignment targets.
+Symbol *Analyzer::resolveIdent(const Node &id, bool read) {
     for (Scope *s = cur_; s; s = s->parent) {
         Symbol *sym = s->find(id.value);
         if (!sym) {
@@ -167,10 +168,23 @@ Symbol *Analyzer::resolveIdent(const Node &id) {
             return sym;
         }
         sym->refs.push_back({id.line, id.col});
-        sym->isUsed = true;
+        if (read) {
+            sym->isUsed = true;
+        }
         return sym;
     }
     diag(id.line, id.col, id.end - id.start, "error", "undeclared symbol '" + id.value + "'");
+    return nullptr;
+}
+
+// The node an assignment or ++/-- may target, looking through parentheses
+static Node *assignableTarget(Node *n) {
+    while (n && n->kind == "GroupExpr" && !n->kids.empty()) {
+        n = n->kids[0].get();
+    }
+    if (n && (n->kind == "Identifier" || n->kind == "IndexExpr")) {
+        return n;
+    }
     return nullptr;
 }
 
@@ -332,6 +346,88 @@ Type Analyzer::typeOf(Node *n) {
             }
             t.base = "boolean";
         }
+    } else if (n->kind == "AssignExpr" && n->kids.size() >= 2) {
+        // Assignment requires exactly matching types; there are no conversions
+        Type r = typeOf(n->kids[1].get());
+        Node *target = assignableTarget(n->kids[0].get());
+        if (!target) {
+            typeOf(n->kids[0].get());
+            diag(n->line, n->col, n->end - n->start, "error",
+                 "left-hand side of assignment must be a variable");
+        } else if (target->kind == "Identifier") {
+            Symbol *s = resolveIdent(*target, false);
+            if (s && !r.isUnknown()) {
+                if (s->kind == SymbolKind::Function) {
+                    diag(target->line, target->col, target->end - target->start, "error",
+                         "'" + s->name + "' is a function, not a variable");
+                } else if (s->type != r) {
+                    diag(target->line, target->col, target->end - target->start, "error",
+                         "type mismatch: '" + s->name + "' is " + s->type.str() +
+                             " but assigned " + r.str());
+                } else {
+                    s->isInitialized = true;
+                }
+            }
+            if (s && s->kind != SymbolKind::Function) {
+                t = s->type;
+            }
+        } else {
+            Type lt = typeOf(target);
+            if (!lt.isUnknown() && !r.isUnknown() && lt != r) {
+                diag(target->line, target->col, target->end - target->start, "error",
+                     "type mismatch: element is " + lt.str() + " but assigned " + r.str());
+            }
+            t = lt;
+        }
+    } else if (n->kind == "IndexExpr" && n->kids.size() >= 2) {
+        Type b = typeOf(n->kids[0].get());
+        Type ix = typeOf(n->kids[1].get());
+        Node &base = *n->kids[0];
+        Node &index = *n->kids[1];
+        if (!b.isUnknown() && b.base != "array") {
+            diag(base.line, base.col, base.end - base.start, "error",
+                 "indexing requires an array, got " + b.str());
+        }
+        if (!ix.isUnknown() && ix.base != "integer") {
+            diag(index.line, index.col, index.end - index.start, "error",
+                 "array index must be an integer, got " + ix.str());
+        }
+        // Constant indices are checked against the declared array size
+        if (b.base == "array" && b.size > 0 && index.kind == "Literal" && ix.base == "integer") {
+            long long v = stoll(index.value);
+            if (v < 0 || v >= b.size) {
+                diag(index.line, index.col, index.end - index.start, "error",
+                     "index " + to_string(v) + " out of bounds for array [" +
+                         to_string(b.size) + "]");
+            }
+        }
+        if (b.base == "array") {
+            t.base = b.elem;
+        }
+    } else if (n->kind == "PostfixExpr" && !n->kids.empty()) {
+        Node *target = assignableTarget(n->kids[0].get());
+        if (!target) {
+            typeOf(n->kids[0].get());
+            diag(n->line, n->col, n->end - n->start, "error",
+                 "operand of '" + n->value + "' must be a variable");
+        } else if (target->kind == "Identifier") {
+            Symbol *s = resolveIdent(*target, true); // ++ and -- read the old value
+            if (s && s->kind != SymbolKind::Function) {
+                if (!s->type.isUnknown() && s->type.base != "integer") {
+                    diag(target->line, target->col, target->end - target->start, "error",
+                         "operand of '" + n->value + "' must be an integer, got " +
+                             s->type.str());
+                }
+                s->isInitialized = true;
+            }
+        } else {
+            Type o = typeOf(target);
+            if (!o.isUnknown() && o.base != "integer") {
+                diag(target->line, target->col, target->end - target->start, "error",
+                     "operand of '" + n->value + "' must be an integer, got " + o.str());
+            }
+        }
+        t.base = "integer";
     } else {
         // Kinds whose rules come in later passes still resolve their contents
         for (auto &k : n->kids) {
