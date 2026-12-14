@@ -80,6 +80,7 @@ class Analyzer {
     void resolveNode(Node *n);
     Scope *pushScope(const string &owner, const Node &at);
     void popScope();
+    void checkDeclInit(Node *n, Scope *scope);
     Symbol *resolveIdent(const Node &id, bool read = true);
     void checkShadow(const string &name, const Node &at);
     Type typeOf(Node *n);

@@ -188,6 +188,45 @@ static Node *assignableTarget(Node *n) {
     return nullptr;
 }
 
+// Check a variable's initializer against its declared type. Array initializers
+// are checked element by element; sizeless arrays take the initializer's count.
+void Analyzer::checkDeclInit(Node *n, Scope *scope) {
+    if (n->kids.size() < 3) {
+        return;
+    }
+    Node *init = n->kids[2].get();
+    Type dt = typeFromNode(n->kids[1].get());
+    if (n->kids[1]->kind == "ArrayType" && init->kind == "ArrayInit") {
+        long long count = (long long)init->kids.size();
+        if (dt.size == 0) {
+            dt.size = count;
+            if (Symbol *s = scope->find(n->value)) {
+                s->type = dt;
+            }
+        }
+        for (size_t i = 0; i < init->kids.size(); ++i) {
+            Type e = typeOf(init->kids[i].get());
+            if (!e.isUnknown() && !dt.elem.empty() && e.base != dt.elem) {
+                Node &at = *init->kids[i];
+                diag(at.line, at.col, at.end - at.start, "error",
+                     "element " + to_string(i + 1) + " of '" + n->value + "' expects " +
+                         dt.elem + ", got " + e.str());
+            }
+        }
+        if (dt.size > 0 && count > dt.size) {
+            diag(init->line, init->col, init->end - init->start, "error",
+                 "initializer of '" + n->value + "' has " + to_string(count) +
+                     " elements, array holds " + to_string(dt.size));
+        }
+        return;
+    }
+    Type it = typeOf(init);
+    if (!dt.isUnknown() && !it.isUnknown() && dt != it) {
+        diag(init->line, init->col, init->end - init->start, "error",
+             "'" + n->value + "' is " + dt.str() + " but initialized " + it.str());
+    }
+}
+
 // An inner declaration reusing an outer name shadows it; that is a warning,
 // while redeclaring the same name in the same scope is an error
 void Analyzer::checkShadow(const string &name, const Node &at) {
@@ -226,7 +265,7 @@ void Analyzer::resolveProgram(Node *prog) {
     for (auto &k : prog->kids) {
         Node *n = k.get();
         if (n->kind == "VarDecl" && n->kids.size() >= 3) {
-            typeOf(n->kids[2].get()); // global initializers, in source order
+            checkDeclInit(n, &global_); // global initializers, in source order
             continue;
         }
         if (n->kind != "FuncDecl" || n->kids.size() < 2) {
@@ -508,7 +547,7 @@ void Analyzer::resolveNode(Node *n) {
                  "'" + nm + "' is already declared in this scope");
         }
         if (n->kids.size() >= 3) {
-            typeOf(n->kids[2].get()); // the initializer sees the new declaration
+            checkDeclInit(n, cur_); // the initializer sees the new declaration
         }
         return;
     }
@@ -577,7 +616,7 @@ void Analyzer::run(Node *prog) {
 
 string Type::str() const {
     if (base == "array") {
-        return "array [" + to_string(size) + "] " + elem;
+        return "array [" + (size > 0 ? to_string(size) : string()) + "] " + elem;
     }
     return base;
 }
