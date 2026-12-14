@@ -262,7 +262,10 @@ void Analyzer::resolveProgram(Node *prog) {
                      "duplicate parameter '" + nm + "'");
             }
         }
+        curFnName_ = n->value;
+        curFnRet_ = typeFromNode(n->kids[1].get());
         resolveNode(body);
+        curFnName_.clear();
         popScope();
     }
 }
@@ -428,6 +431,44 @@ Type Analyzer::typeOf(Node *n) {
             }
         }
         t.base = "integer";
+    } else if (n->kind == "CallExpr" && !n->kids.empty()) {
+        if (n->kids[0]->kind == "Identifier") {
+            Symbol *fn = resolveIdent(*n->kids[0], true);
+            if (fn && fn->kind != SymbolKind::Function) {
+                diag(n->kids[0]->line, n->kids[0]->col, n->kids[0]->end - n->kids[0]->start,
+                     "error", "'" + fn->name + "' is not a function");
+            } else if (fn) {
+                size_t nargs = n->kids.size() - 1;
+                if (nargs != fn->paramTypes.size()) {
+                    diag(n->line, n->col, n->end - n->start, "error",
+                         "'" + fn->name + "' expects " + to_string(fn->paramTypes.size()) +
+                             " argument(s), got " + to_string(nargs));
+                } else {
+                    for (size_t i = 1; i < n->kids.size(); ++i) {
+                        Type a = typeOf(n->kids[i].get());
+                        const Type &want = fn->paramTypes[i - 1];
+                        if (!a.isUnknown() && !want.isUnknown() && want != a) {
+                            Node &at = *n->kids[i];
+                            diag(at.line, at.col, at.end - at.start, "error",
+                                 "argument " + to_string(i) + " of '" + fn->name +
+                                     "' expects " + want.str() + ", got " + a.str());
+                        }
+                    }
+                }
+                t = fn->type; // the call evaluates to the return type
+            }
+        } else {
+            // (f)(1) style: resolve the target, but no signature is available
+            Type ct = typeOf(n->kids[0].get());
+            if (!ct.isUnknown() && ct.base != "function") {
+                diag(n->kids[0]->line, n->kids[0]->col,
+                     n->kids[0]->end - n->kids[0]->start, "error",
+                     "call target is not a function");
+            }
+            for (size_t i = 1; i < n->kids.size(); ++i) {
+                typeOf(n->kids[i].get());
+            }
+        }
     } else {
         // Kinds whose rules come in later passes still resolve their contents
         for (auto &k : n->kids) {
@@ -468,6 +509,55 @@ void Analyzer::resolveNode(Node *n) {
         }
         if (n->kids.size() >= 3) {
             typeOf(n->kids[2].get()); // the initializer sees the new declaration
+        }
+        return;
+    }
+    if (n->kind == "IfStmt" && n->kids.size() >= 2) {
+        Type c = typeOf(n->kids[0].get());
+        if (!c.isUnknown() && c.base != "boolean") {
+            Node &at = *n->kids[0];
+            diag(at.line, at.col, at.end - at.start, "error",
+                 "if condition must be boolean, got " + c.str());
+        }
+        resolveNode(n->kids[1].get());
+        if (n->kids.size() >= 3) {
+            resolveNode(n->kids[2].get());
+        }
+        return;
+    }
+    if (n->kind == "ForStmt" && n->kids.size() >= 4) {
+        resolveNode(n->kids[0].get()); // initializer
+        if (n->kids[1]->kind != "EmptyExpr") {
+            Type c = typeOf(n->kids[1].get());
+            if (!c.isUnknown() && c.base != "boolean") {
+                Node &at = *n->kids[1];
+                diag(at.line, at.col, at.end - at.start, "error",
+                     "for condition must be boolean, got " + c.str());
+            }
+        }
+        resolveNode(n->kids[2].get()); // step
+        resolveNode(n->kids[3].get()); // body
+        return;
+    }
+    if (n->kind == "ReturnStmt") {
+        if (n->kids.empty()) {
+            if (!curFnRet_.isUnknown() && curFnRet_.base != "void") {
+                diag(n->line, n->col, n->end - n->start, "error",
+                     "return without a value in function '" + curFnName_ + "'");
+            }
+            return;
+        }
+        Type t = typeOf(n->kids[0].get());
+        if (!curFnRet_.isUnknown() && !t.isUnknown()) {
+            Node &at = *n->kids[0];
+            if (curFnRet_.base == "void") {
+                diag(at.line, at.col, at.end - at.start, "error",
+                     "return value in void function '" + curFnName_ + "'");
+            } else if (curFnRet_ != t) {
+                diag(at.line, at.col, at.end - at.start, "error",
+                     "return in '" + curFnName_ + "' expects " + curFnRet_.str() + ", got " +
+                         t.str());
+            }
         }
         return;
     }

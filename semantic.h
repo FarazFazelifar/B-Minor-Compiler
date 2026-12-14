@@ -91,4 +91,8 @@ class Analyzer {
     Scope global_;
     vector<unique_ptr<Scope>> scopePool_;
     Scope *cur_ = nullptr;
+    // Enclosing function while resolving a body, by value because Scope::syms
+    // is a vector and declaring can invalidate Symbol pointers
+    string curFnName_;
+    Type curFnRet_;
 };
