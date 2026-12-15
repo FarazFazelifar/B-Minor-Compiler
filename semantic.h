@@ -77,6 +77,7 @@ class Analyzer {
     int lengthAt(int line, int col) const;
     void scanDeclarations(Node *prog);
     void resolveProgram(Node *prog);
+    void reportUnused();
     void resolveNode(Node *n);
     Scope *pushScope(const string &owner, const Node &at);
     void popScope();

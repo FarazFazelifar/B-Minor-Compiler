@@ -618,6 +618,23 @@ void Analyzer::resolveNode(Node *n) {
 void Analyzer::run(Node *prog) {
     scanDeclarations(prog);
     resolveProgram(prog);
+    reportUnused();
+}
+
+// Variables that are declared but never read are reported as info
+void Analyzer::reportUnused() {
+    auto report = [this](Scope &sc) {
+        for (auto &s : sc.syms) {
+            if (s.kind == SymbolKind::Variable && !s.isUsed) {
+                diag(s.defLine, s.defCol, (int)s.name.size(), "info",
+                     "'" + s.name + "' is declared but never read");
+            }
+        }
+    };
+    report(global_);
+    for (auto &sc : scopePool_) {
+        report(*sc);
+    }
 }
 
 string Type::str() const {
