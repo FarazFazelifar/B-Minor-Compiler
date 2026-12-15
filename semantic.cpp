@@ -170,6 +170,12 @@ Symbol *Analyzer::resolveIdent(const Node &id, bool read) {
         sym->refs.push_back({id.line, id.col});
         if (read) {
             sym->isUsed = true;
+            // Arrays are zero-initialized by declaration; other scalars are not
+            if (sym->kind == SymbolKind::Variable && !sym->isInitialized &&
+                sym->type.base != "array") {
+                diag(id.line, id.col, id.end - id.start, "warning",
+                     "'" + id.value + "' is used before it is initialized");
+            }
         }
         return sym;
     }
