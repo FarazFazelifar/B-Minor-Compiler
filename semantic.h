@@ -78,6 +78,7 @@ class Analyzer {
     void scanDeclarations(Node *prog);
     void resolveProgram(Node *prog);
     void reportUnused();
+    void dedupDiags();
     void resolveNode(Node *n);
     Scope *pushScope(const string &owner, const Node &at);
     void popScope();

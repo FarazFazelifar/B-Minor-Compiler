@@ -619,6 +619,27 @@ void Analyzer::run(Node *prog) {
     scanDeclarations(prog);
     resolveProgram(prog);
     reportUnused();
+    dedupDiags();
+}
+
+// A single mistake must not produce several identical reports; unknown operand
+// types already suppress downstream mismatches, this drops exact repeats
+void Analyzer::dedupDiags() {
+    vector<Diag> out;
+    for (auto &d : diags_) {
+        bool dup = false;
+        for (auto &o : out) {
+            if (o.severity == d.severity && o.message == d.message && o.line == d.line &&
+                o.column == d.column && o.length == d.length) {
+                dup = true;
+                break;
+            }
+        }
+        if (!dup) {
+            out.push_back(d);
+        }
+    }
+    diags_ = move(out);
 }
 
 // Variables that are declared but never read are reported as info
