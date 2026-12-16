@@ -1,5 +1,7 @@
 #include "semantic.h"
 
+#include <sstream>
+
 static bool isExpression(const string &kind) {
     return kind == "Identifier" || kind == "Literal" || kind == "GroupExpr" ||
            kind == "UnaryExpr" || kind == "BinaryExpr" || kind == "PowerExpr" ||
@@ -11,6 +13,7 @@ static bool isExpression(const string &kind) {
 Analyzer::Analyzer(const vector<Token> &tokens, const vector<Error> &phaseErrors, string file)
     : tokens_(tokens), file_(move(file)) {
     global_.owner = "global";
+    global_.beginOffset = 0; // the global scope spans the whole file
     cur_ = &global_;
     // Lexer and parser errors become part of the unified diagnostic system
     for (auto &e : phaseErrors) {
@@ -245,13 +248,57 @@ void Analyzer::checkShadow(const string &name, const Node &at) {
     }
 }
 
-Scope *Analyzer::pushScope(const string &owner, const Node &at) {
+// The brace token closing the block that opens at or after source offset `from`
+const Token *Analyzer::matchingBrace(int from) const {
+    int depth = 0;
+    bool seen = false;
+    for (auto &t : tokens_) {
+        if (t.start < from) {
+            continue;
+        }
+        if (t.text == "{") {
+            depth++;
+            seen = true;
+        } else if (t.text == "}") {
+            depth--;
+            if (seen && depth == 0) {
+                return &t;
+            }
+        }
+    }
+    return nullptr;
+}
+
+// The largest end offset covered by a subtree, for bodies without braces
+static int maxEnd(const Node *n) {
+    int m = n->end;
+    for (auto &k : n->kids) {
+        int e = maxEnd(k.get());
+        if (e > m) {
+            m = e;
+        }
+    }
+    return m;
+}
+
+Scope *Analyzer::pushScope(const string &owner, const Node &at, const Node *body) {
     auto s = make_unique<Scope>();
     s->parent = cur_;
     s->depth = cur_->depth + 1;
     s->owner = owner;
     s->beginLine = at.line;
     s->beginCol = at.col;
+    s->beginOffset = at.start;
+    // The scope ends at the closing brace of its block; a single-statement
+    // function body ends after its last token instead
+    if (body && body->kind != "BlockStmt") {
+        s->endOffset = maxEnd(body);
+    } else {
+        const Node &block = body ? *body : at;
+        if (const Token *z = matchingBrace(block.start)) {
+            s->endOffset = z->end;
+        }
+    }
     Scope *raw = s.get();
     cur_->children.push_back(raw);
     scopePool_.push_back(move(s));
@@ -286,7 +333,7 @@ void Analyzer::resolveProgram(Node *prog) {
         if (!body) {
             continue; // prototype without a body
         }
-        pushScope(n->value, *n);
+        pushScope(n->value, *n, body);
         for (size_t j = 2; j < n->kids.size(); ++j) {
             Node *p = n->kids[j].get();
             if (p->kind != "Parameter") {
@@ -530,7 +577,7 @@ void Analyzer::resolveNode(Node *n) {
         return;
     }
     if (n->kind == "BlockStmt") {
-        pushScope("block", *n);
+        pushScope("block", *n, nullptr);
         for (auto &k : n->kids) {
             resolveNode(k.get());
         }
@@ -640,6 +687,78 @@ void Analyzer::dedupDiags() {
         }
     }
     diags_ = move(out);
+}
+
+static string jstr(const string &s) {
+    string r = "\"";
+    for (char c : s) {
+        if (c == '"' || c == '\\') {
+            r += '\\';
+        }
+        r += c;
+    }
+    return r + "\"";
+}
+
+static const char *kindName(SymbolKind k) {
+    switch (k) {
+    case SymbolKind::Variable:
+        return "variable";
+    case SymbolKind::Function:
+        return "function";
+    case SymbolKind::Parameter:
+        return "parameter";
+    }
+    return "variable";
+}
+
+string Analyzer::symbolsJson() const {
+    auto symJson = [](const Symbol &s) {
+        string r = "{\"name\":" + jstr(s.name) + ",\"kind\":" + jstr(kindName(s.kind)) +
+                   ",\"type\":" + jstr(s.type.str()) + ",\"definition_line\":" +
+                   to_string(s.defLine) + ",\"definition_column\":" + to_string(s.defCol) +
+                   ",\"references\":[";
+        for (size_t i = 0; i < s.refs.size(); ++i) {
+            if (i) {
+                r += ",";
+            }
+            r += "{\"line\":" + to_string(s.refs[i].first) + ",\"column\":" +
+                 to_string(s.refs[i].second) + "}";
+        }
+        r += "],\"signature\":";
+        if (s.kind == SymbolKind::Function) {
+            r += "{\"parameters\":[";
+            for (size_t i = 0; i < s.paramTypes.size(); ++i) {
+                if (i) {
+                    r += ",";
+                }
+                r += jstr(s.paramTypes[i].str());
+            }
+            r += "],\"returns\":" + jstr(s.type.str()) + "}";
+        } else {
+            r += "null";
+        }
+        r += ",\"is_initialized\":" + string(s.isInitialized ? "true" : "false");
+        r += ",\"is_used\":" + string(s.isUsed ? "true" : "false") + "}";
+        return r;
+    };
+    auto scopeJson = [&](const Scope &sc) {
+        string r = "{\"owner\":" + jstr(sc.owner) + ",\"depth\":" + to_string(sc.depth) +
+                   ",\"line\":" + to_string(sc.beginLine) + ",\"column\":" + to_string(sc.beginCol) +
+                   ",\"symbols\":[";
+        for (size_t i = 0; i < sc.syms.size(); ++i) {
+            if (i) {
+                r += ",";
+            }
+            r += symJson(sc.syms[i]);
+        }
+        return r + "]}";
+    };
+    string r = "{\"file\":" + jstr(file_) + ",\"scopes\":[" + scopeJson(global_);
+    for (auto &sc : scopePool_) {
+        r += "," + scopeJson(*sc);
+    }
+    return r + "]}";
 }
 
 // Variables that are declared but never read are reported as info

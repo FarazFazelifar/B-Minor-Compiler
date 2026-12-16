@@ -51,6 +51,7 @@ struct Scope {
     vector<Symbol> syms;
     int depth = 0;
     int beginLine = 0, beginCol = 0; // position where the scope opens
+    int beginOffset = -1, endOffset = -1; // source span; endOffset -1 means "to end of file"
     string owner;                    // "global" | function name | "block"
     Symbol *find(const string &name);
     bool declare(Symbol s); // false when the name already exists in this scope
@@ -72,6 +73,8 @@ class Analyzer {
     const vector<Diag> &diags() const {
         return diags_;
     }
+    // The symbol table as JSON: one entry per scope, innermost data per symbol
+    string symbolsJson() const;
 
   private:
     int lengthAt(int line, int col) const;
@@ -80,8 +83,9 @@ class Analyzer {
     void reportUnused();
     void dedupDiags();
     void resolveNode(Node *n);
-    Scope *pushScope(const string &owner, const Node &at);
+    Scope *pushScope(const string &owner, const Node &at, const Node *body);
     void popScope();
+    const Token *matchingBrace(int from) const;
     void checkDeclInit(Node *n, Scope *scope);
     Symbol *resolveIdent(const Node &id, bool read = true);
     void checkShadow(const string &name, const Node &at);

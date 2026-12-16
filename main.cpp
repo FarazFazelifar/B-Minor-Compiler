@@ -781,8 +781,8 @@ int main(int argc, char **argv) {
         mode = argv[1];
     }
     if (argc > 3 || (mode != "tokens" && mode != "ast" && mode != "html" && mode != "ansi" &&
-                     mode != "check")) {
-        cerr << "usage: bminor <tokens|ast|html|ansi|check> [file]\n";
+                     mode != "check" && mode != "symbols")) {
+        cerr << "usage: bminor <tokens|ast|html|ansi|check|symbols> [file]\n";
         return 2;
     }
     if (argc > 2) {
@@ -825,10 +825,11 @@ int main(int argc, char **argv) {
     errs.insert(errs.end(), p.errors.begin(), p.errors.end());
     // Semantic analysis (phase 2)
     vector<Diag> semDiags;
-    if (mode == "check") {
-        Analyzer an(ts, errs, file);
-        an.run(ast.get());
-        semDiags = an.diags();
+    unique_ptr<Analyzer> an;
+    if (mode == "check" || mode == "symbols") {
+        an = make_unique<Analyzer>(ts, errs, file);
+        an->run(ast.get());
+        semDiags = an->diags();
     }
     unordered_set<int> bad;
     for (auto &e : errs) {
@@ -870,6 +871,8 @@ int main(int argc, char **argv) {
         cout << "],\"ast\":";
         json(ast.get());
         cout << "}";
+    } else if (mode == "symbols") {
+        cout << an->symbolsJson();
     } else if (mode == "ansi") {
         unordered_set<int> calls, decls;
         markCalls(ast.get(), calls, decls);
@@ -957,6 +960,9 @@ int main(int argc, char **argv) {
                 return 1;
             }
         }
+        return 0;
+    }
+    if (mode == "symbols") {
         return 0;
     }
     for (auto &e : errs) {
