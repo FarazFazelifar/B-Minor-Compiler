@@ -1,4 +1,5 @@
 #include <cctype>
+#include <cstdlib>
 #include <fstream>
 #include <iostream>
 #include <memory>
@@ -780,9 +781,12 @@ int main(int argc, char **argv) {
     if (argc > 1) {
         mode = argv[1];
     }
-    if (argc > 3 || (mode != "tokens" && mode != "ast" && mode != "html" && mode != "ansi" &&
-                     mode != "check" && mode != "symbols")) {
-        cerr << "usage: bminor <tokens|ast|html|ansi|check|symbols> [file]\n";
+    bool needsPos = mode == "complete" || mode == "hover";
+    bool validMode = mode == "tokens" || mode == "ast" || mode == "html" || mode == "ansi" ||
+                     mode == "check" || mode == "symbols" || mode == "complete" ||
+                     mode == "hover";
+    if (!validMode || argc > (needsPos ? 5 : 3) || (needsPos && argc != 5)) {
+        cerr << "usage: bminor <tokens|ast|html|ansi|check|symbols|complete|hover> [file] [line col]\n";
         return 2;
     }
     if (argc > 2) {
@@ -826,10 +830,31 @@ int main(int argc, char **argv) {
     // Semantic analysis (phase 2)
     vector<Diag> semDiags;
     unique_ptr<Analyzer> an;
-    if (mode == "check" || mode == "symbols") {
+    if (mode == "check" || mode == "symbols" || mode == "complete" || mode == "hover") {
         an = make_unique<Analyzer>(ts, errs, file);
         an->run(ast.get());
         semDiags = an->diags();
+    }
+    // Cursor position as a source offset, for the IntelliSense modes
+    int curoff = 0;
+    if (needsPos) {
+        int cline = atoi(argv[3]), ccol = atoi(argv[4]);
+        curoff = 0;
+        for (int i = 1; i < cline; ++i) {
+            size_t nl = src.find('\n', curoff);
+            if (nl == string::npos) {
+                curoff = (int)src.size();
+                break;
+            }
+            curoff = (int)nl + 1;
+        }
+        curoff += ccol - 1;
+        if (curoff < 0) {
+            curoff = 0;
+        }
+        if (curoff > (int)src.size()) {
+            curoff = (int)src.size();
+        }
     }
     unordered_set<int> bad;
     for (auto &e : errs) {
@@ -873,6 +898,8 @@ int main(int argc, char **argv) {
         cout << "}";
     } else if (mode == "symbols") {
         cout << an->symbolsJson();
+    } else if (mode == "complete") {
+        cout << an->completeJson(atoi(argv[3]), atoi(argv[4]), curoff, src);
     } else if (mode == "ansi") {
         unordered_set<int> calls, decls;
         markCalls(ast.get(), calls, decls);
@@ -962,7 +989,7 @@ int main(int argc, char **argv) {
         }
         return 0;
     }
-    if (mode == "symbols") {
+    if (mode == "symbols" || mode == "complete" || mode == "hover") {
         return 0;
     }
     for (auto &e : errs) {

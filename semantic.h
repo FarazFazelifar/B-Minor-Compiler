@@ -75,6 +75,8 @@ class Analyzer {
     }
     // The symbol table as JSON: one entry per scope, innermost data per symbol
     string symbolsJson() const;
+    // Scope-aware completion suggestions at a source offset
+    string completeJson(int line, int col, int offset, const string &src) const;
 
   private:
     int lengthAt(int line, int col) const;
@@ -86,6 +88,7 @@ class Analyzer {
     Scope *pushScope(const string &owner, const Node &at, const Node *body);
     void popScope();
     const Token *matchingBrace(int from) const;
+    const Scope *scopeAt(int offset) const;
     void checkDeclInit(Node *n, Scope *scope);
     Symbol *resolveIdent(const Node &id, bool read = true);
     void checkShadow(const string &name, const Node &at);

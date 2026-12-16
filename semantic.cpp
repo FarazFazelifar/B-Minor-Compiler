@@ -1,6 +1,9 @@
 #include "semantic.h"
 
+#include <algorithm>
+#include <cctype>
 #include <sstream>
+#include <unordered_set>
 
 static bool isExpression(const string &kind) {
     return kind == "Identifier" || kind == "Literal" || kind == "GroupExpr" ||
@@ -757,6 +760,121 @@ string Analyzer::symbolsJson() const {
     string r = "{\"file\":" + jstr(file_) + ",\"scopes\":[" + scopeJson(global_);
     for (auto &sc : scopePool_) {
         r += "," + scopeJson(*sc);
+    }
+    return r + "]}";
+}
+
+// The innermost scope whose source span contains the offset
+const Scope *Analyzer::scopeAt(int offset) const {
+    const Scope *best = &global_;
+    for (auto &sc : scopePool_) {
+        if (sc->beginOffset <= offset && (sc->endOffset < 0 || offset < sc->endOffset)) {
+            if (sc->depth > best->depth ||
+                (sc->depth == best->depth && sc->beginOffset > best->beginOffset)) {
+                best = sc.get();
+            }
+        }
+    }
+    return best;
+}
+
+// Case-insensitive prefix match, or the prefix letters appearing in order
+// (fuzzy) somewhere in the name
+static bool matches(const string &name, const string &prefix) {
+    if (prefix.empty()) {
+        return true;
+    }
+    string n = name, p = prefix;
+    transform(n.begin(), n.end(), n.begin(), ::tolower);
+    transform(p.begin(), p.end(), p.begin(), ::tolower);
+    if (n.compare(0, p.size(), p) == 0) {
+        return true;
+    }
+    size_t i = 0;
+    for (char c : n) {
+        if (i < p.size() && c == p[i]) {
+            ++i;
+        }
+    }
+    return i == p.size();
+}
+
+string Analyzer::completeJson(int line, int col, int offset, const string &src) const {
+    // The identifier being typed at the cursor
+    int b = offset;
+    while (b > 0 && (isalnum((unsigned char)src[b - 1]) || src[b - 1] == '_')) {
+        --b;
+    }
+    string prefix = src.substr(b, offset - b);
+    // A declaration after ":" or after "function" expects a type name; the
+    // word before the prefix decides, not the prefix itself
+    int w = b;
+    while (w > 0 && isspace((unsigned char)src[w - 1])) {
+        --w;
+    }
+    bool typeCtx = w > 0 && src[w - 1] == ':';
+    if (!typeCtx) {
+        int e = w;
+        while (e > 0 && (isalnum((unsigned char)src[e - 1]) || src[e - 1] == '_')) {
+            --e;
+        }
+        typeCtx = src.compare(e, w - e, "function") == 0;
+    }
+
+    struct Item {
+        int rank; // exact prefix before fuzzy
+        string name, kind, type;
+    };
+    vector<Item> items;
+    if (typeCtx) {
+        static const vector<string> types = {"array", "boolean", "char", "function", "integer",
+                                             "string"};
+        string p = prefix;
+        transform(p.begin(), p.end(), p.begin(), ::tolower);
+        for (auto &t : types) {
+            if (!matches(t, prefix)) {
+                continue;
+            }
+            string tl = t;
+            transform(tl.begin(), tl.end(), tl.begin(), ::tolower);
+            items.push_back({tl.compare(0, p.size(), p) == 0 ? 0 : 1, t, "type", t});
+        }
+    } else {
+        const Scope *scope = scopeAt(offset);
+        unordered_set<string> seen;
+        for (const Scope *s = scope; s; s = s->parent) {
+            for (auto &sym : s->syms) {
+                // Variables declared later in the file are not visible yet;
+                // functions are, they can be called before their definition
+                if (sym.kind != SymbolKind::Function && sym.defStart > offset) {
+                    continue;
+                }
+                if (seen.count(sym.name) || !matches(sym.name, prefix)) {
+                    continue;
+                }
+                seen.insert(sym.name);
+                string n = sym.name;
+                transform(n.begin(), n.end(), n.begin(), ::tolower);
+                string p = prefix;
+                transform(p.begin(), p.end(), p.begin(), ::tolower);
+                items.push_back({n.compare(0, p.size(), p) == 0 ? 0 : 1, sym.name, kindName(sym.kind),
+                                 sym.type.str()});
+            }
+        }
+    }
+    stable_sort(items.begin(), items.end(), [](const Item &a, const Item &b) {
+        return a.rank < b.rank || (a.rank == b.rank && a.name < b.name);
+    });
+
+    string r = "{\"file\":" + jstr(file_) + ",\"line\":" + to_string(line) + ",\"column\":" +
+               to_string(col) + ",\"context\":" + jstr(typeCtx ? "type" : "identifier") +
+               ",\"completions\":[";
+    for (size_t i = 0; i < items.size(); ++i) {
+        if (i) {
+            r += ",";
+        }
+        r += "{\"name\":" + jstr(items[i].name) + ",\"kind\":" + jstr(items[i].kind) +
+             ",\"type\":" + jstr(items[i].type) + "}";
     }
     return r + "]}";
 }
