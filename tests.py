@@ -2,8 +2,8 @@ import json
 import subprocess
 
 
-def run(mode, source):
-    return subprocess.run(["./bminor", mode], input=source, text=True, capture_output=True)
+def run(mode, source, *extra):
+    return subprocess.run(["./bminor", mode, *extra], input=source, text=True, capture_output=True)
 
 
 valid = '''total: integer = 2;
@@ -237,5 +237,50 @@ assert r.returncode == 0 and assignment["kind"] == "AssignExpr" and assignment["
 for args in (["unknown"], ["ast", "ignored", "extra"]):
     r = subprocess.run(["./bminor", *args], input="", text=True, capture_output=True, timeout=5)
     assert r.returncode == 2 and "usage:" in r.stderr and not r.stdout, (args, r)
+
+# Semantic analysis: valid code stays clean, errors set exit 1 with positions
+r = run("check", valid)
+assert r.returncode == 0 and json.loads(r.stdout)["diagnostics"] == [], (r.returncode, r.stderr)
+
+r = run("check", "x: integer = y;")
+d = json.loads(r.stdout)["diagnostics"]
+assert r.returncode == 1 and any(e["severity"] == "error" and "undeclared symbol 'y'" in e["message"] for e in d), d
+
+r = run("check", "x: integer = true;")
+d = json.loads(r.stdout)["diagnostics"]
+assert r.returncode == 1 and any("initialized boolean" in e["message"] for e in d), d
+
+r = run("check", "x: integer = 1; f: function void () = { x = true; }")
+assert r.returncode == 1 and "type mismatch" in r.stdout
+
+r = run("check", "x: integer = 1; x: boolean = true;")
+assert r.returncode == 1 and "already declared" in r.stdout
+
+r = run("check", "x: integer = 1; f: function void () = { x: boolean = true; print x; }")
+d = json.loads(r.stdout)["diagnostics"]
+assert r.returncode == 0 and any(e["severity"] == "warning" and "shadows" in e["message"] for e in d), d
+
+r = run("check", "f: function void () = { unused: integer = 1; }")
+d = json.loads(r.stdout)["diagnostics"]
+assert r.returncode == 0 and any(e["severity"] == "info" and "never read" in e["message"] for e in d), d
+
+r = run("check", "g: function integer (a: integer) = { return true; }")
+assert r.returncode == 1 and "return" in r.stdout
+
+r = run("check", "g: function integer (a: integer) = { return a; }\nmain: function void () = { g(1, 2); }")
+assert r.returncode == 1 and "argument" in r.stdout
+
+# The symbol table, completion and hover answers come out as JSON
+r = run("symbols", valid)
+table = json.loads(r.stdout)
+assert r.returncode == 0 and table["scopes"][0]["owner"] == "global"
+assert {"total", "add", "main"} <= {s["name"] for s in table["scopes"][0]["symbols"]}
+
+r = run("complete", "x: in", "<stdin>", "1", "6")
+assert r.returncode == 0 and json.loads(r.stdout)["context"] == "type"
+
+r = run("hover", "x: integer = 1;", "<stdin>", "1", "1")
+h = json.loads(r.stdout)
+assert r.returncode == 0 and h["resolved"] and h["type"] == "integer" and h["definition_line"] == 1
 
 print("regression groups passed")
