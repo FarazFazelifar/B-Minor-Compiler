@@ -283,4 +283,18 @@ r = run("hover", "x: integer = 1;", "<stdin>", "1", "1")
 h = json.loads(r.stdout)
 assert r.returncode == 0 and h["resolved"] and h["type"] == "integer" and h["definition_line"] == 1
 
+# The examples from the course material stay clean or fail exactly where the
+# material says they fail
+r = run("check", "square: function integer ( x: integer ) = {\n  ;\n  return x^2;\n}")
+assert r.returncode == 0 and json.loads(r.stdout)["diagnostics"] == [], r.stdout
+
+r = run("check", 'puts: function void ( s: string );\nmain: function integer () = {\n  puts("hello world");\n  return 0;\n}')
+assert r.returncode == 0 and json.loads(r.stdout)["diagnostics"] == [], r.stdout
+
+r = run("check", "writechar: function void ( c: char );\nmain: function integer () = {\n  writechar(65);\n  return 0;\n}")
+assert r.returncode == 1 and "writechar" in r.stdout
+
+r = run("check", "fib: function integer ( n: integer ) = {\n  if (n <= 1) return n;\n  return fib(n - 1) + fib(n - 2);\n}\nmain: function integer () = { print fib(10); return 0; }")
+assert r.returncode == 0 and json.loads(r.stdout)["diagnostics"] == [], r.stdout
+
 print("regression groups passed")
