@@ -765,8 +765,8 @@ string Analyzer::symbolsJson() const {
 }
 
 // The innermost scope whose source span contains the offset
-const Scope *Analyzer::scopeAt(int offset) const {
-    const Scope *best = &global_;
+Scope *Analyzer::scopeAt(int offset) {
+    Scope *best = &global_;
     for (auto &sc : scopePool_) {
         if (sc->beginOffset <= offset && (sc->endOffset < 0 || offset < sc->endOffset)) {
             if (sc->depth > best->depth ||
@@ -799,7 +799,7 @@ static bool matches(const string &name, const string &prefix) {
     return i == p.size();
 }
 
-string Analyzer::completeJson(int line, int col, int offset, const string &src) const {
+string Analyzer::completeJson(int line, int col, int offset, const string &src) {
     // The identifier being typed at the cursor
     int b = offset;
     while (b > 0 && (isalnum((unsigned char)src[b - 1]) || src[b - 1] == '_')) {
@@ -877,6 +877,54 @@ string Analyzer::completeJson(int line, int col, int offset, const string &src) 
              ",\"type\":" + jstr(items[i].type) + "}";
     }
     return r + "]}";
+}
+
+string Analyzer::hoverJson(int line, int col, int offset, const string &src) {
+    // The identifier under the cursor, in the scope open at that position
+    int b = offset;
+    while (b > 0 && (isalnum((unsigned char)src[b - 1]) || src[b - 1] == '_')) {
+        --b;
+    }
+    int e = offset;
+    while (e < (int)src.size() && (isalnum((unsigned char)src[e]) || src[e] == '_')) {
+        ++e;
+    }
+    string name = src.substr(b, e - b);
+    string r = "{\"file\":" + jstr(file_) + ",\"line\":" + to_string(line) + ",\"column\":" +
+               to_string(col) + ",\"name\":" + jstr(name) + ",";
+    const Symbol *sym = nullptr;
+    for (Scope *s = scopeAt(offset); s && !sym; s = s->parent) {
+        sym = s->find(name);
+    }
+    if (!sym) {
+        return r + "\"resolved\":false}";
+    }
+    r += "\"resolved\":true,\"kind\":" + jstr(kindName(sym->kind)) + ",\"type\":" +
+         jstr(sym->type.str()) + ",\"definition_line\":" + to_string(sym->defLine) +
+         ",\"definition_column\":" + to_string(sym->defCol) + ",\"references\":[";
+    for (size_t i = 0; i < sym->refs.size(); ++i) {
+        if (i) {
+            r += ",";
+        }
+        r += "{\"line\":" + to_string(sym->refs[i].first) + ",\"column\":" +
+             to_string(sym->refs[i].second) + "}";
+    }
+    r += "],\"signature\":";
+    if (sym->kind == SymbolKind::Function) {
+        r += "{\"parameters\":[";
+        for (size_t i = 0; i < sym->paramTypes.size(); ++i) {
+            if (i) {
+                r += ",";
+            }
+            r += jstr(sym->paramTypes[i].str());
+        }
+        r += "],\"returns\":" + jstr(sym->type.str()) + "}";
+    } else {
+        r += "null";
+    }
+    r += ",\"is_initialized\":" + string(sym->isInitialized ? "true" : "false");
+    r += ",\"is_used\":" + string(sym->isUsed ? "true" : "false") + "}";
+    return r;
 }
 
 // Variables that are declared but never read are reported as info

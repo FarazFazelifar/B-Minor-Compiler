@@ -900,6 +900,8 @@ int main(int argc, char **argv) {
         cout << an->symbolsJson();
     } else if (mode == "complete") {
         cout << an->completeJson(atoi(argv[3]), atoi(argv[4]), curoff, src);
+    } else if (mode == "hover") {
+        cout << an->hoverJson(atoi(argv[3]), atoi(argv[4]), curoff, src);
     } else if (mode == "ansi") {
         unordered_set<int> calls, decls;
         markCalls(ast.get(), calls, decls);
