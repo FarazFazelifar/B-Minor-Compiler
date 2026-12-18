@@ -297,4 +297,10 @@ assert r.returncode == 1 and "writechar" in r.stdout
 r = run("check", "fib: function integer ( n: integer ) = {\n  if (n <= 1) return n;\n  return fib(n - 1) + fib(n - 2);\n}\nmain: function integer () = { print fib(10); return 0; }")
 assert r.returncode == 0 and json.loads(r.stdout)["diagnostics"] == [], r.stdout
 
+# Inside a call's argument list the expected parameter type leads the
+# suggestions and is reported as a hint
+r = run("complete", "n: integer = 0;\nc: char = 'x';\ng: function void ( a: integer, b: char ) = { ; }\nmain: function void () = { g(s, n); }", "<stdin>", "4", "30")
+c = json.loads(r.stdout)
+assert r.returncode == 0 and c["expected"] == "integer" and c["completions"][0]["name"] == "n", c
+
 print("regression groups passed")

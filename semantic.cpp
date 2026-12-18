@@ -666,6 +666,7 @@ void Analyzer::resolveNode(Node *n) {
 }
 
 void Analyzer::run(Node *prog) {
+    root_ = prog;
     scanDeclarations(prog);
     resolveProgram(prog);
     reportUnused();
@@ -799,6 +800,22 @@ static bool matches(const string &name, const string &prefix) {
     return i == p.size();
 }
 
+// The innermost call whose argument list contains the offset
+static Node *findCallAt(Node *n, int offset) {
+    Node *best = nullptr;
+    if (n->kind == "CallExpr" && n->kids.size() > 1 && offset > n->kids[0]->end &&
+        offset < n->end) {
+        best = n;
+    }
+    for (auto &k : n->kids) {
+        Node *c = findCallAt(k.get(), offset);
+        if (c) {
+            best = c;
+        }
+    }
+    return best;
+}
+
 string Analyzer::completeJson(int line, int col, int offset, const string &src) {
     // The identifier being typed at the cursor
     int b = offset;
@@ -822,10 +839,34 @@ string Analyzer::completeJson(int line, int col, int offset, const string &src) 
     }
 
     struct Item {
-        int rank; // exact prefix before fuzzy
+        int rank; // prefix match and type match before the rest
         string name, kind, type;
     };
     vector<Item> items;
+    // Inside a call's argument list, the expected parameter type ranks
+    // matching symbols higher and is reported as a hint
+    string expected;
+    if (!typeCtx && root_) {
+        if (Node *call = findCallAt(root_, offset)) {
+            int argIdx = 0;
+            for (size_t i = 1; i < call->kids.size(); ++i) {
+                if (call->kids[i]->start < offset) {
+                    ++argIdx;
+                }
+            }
+            Node *callee = call->kids[0].get();
+            if (callee->kind == "Identifier") {
+                const Symbol *fn = nullptr;
+                for (Scope *s = scopeAt(offset); s && !fn; s = s->parent) {
+                    fn = s->find(callee->value);
+                }
+                if (fn && fn->kind == SymbolKind::Function &&
+                    argIdx < (int)fn->paramTypes.size()) {
+                    expected = fn->paramTypes[argIdx].str();
+                }
+            }
+        }
+    }
     if (typeCtx) {
         static const vector<string> types = {"array", "boolean", "char", "function", "integer",
                                              "string"};
@@ -857,8 +898,9 @@ string Analyzer::completeJson(int line, int col, int offset, const string &src) 
                 transform(n.begin(), n.end(), n.begin(), ::tolower);
                 string p = prefix;
                 transform(p.begin(), p.end(), p.begin(), ::tolower);
-                items.push_back({n.compare(0, p.size(), p) == 0 ? 0 : 1, sym.name, kindName(sym.kind),
-                                 sym.type.str()});
+                bool typeOk = expected.empty() || sym.type.str() == expected;
+                items.push_back({(n.compare(0, p.size(), p) == 0 ? 0 : 2) + (typeOk ? 0 : 1),
+                                 sym.name, kindName(sym.kind), sym.type.str()});
             }
         }
     }
@@ -868,6 +910,7 @@ string Analyzer::completeJson(int line, int col, int offset, const string &src) 
 
     string r = "{\"file\":" + jstr(file_) + ",\"line\":" + to_string(line) + ",\"column\":" +
                to_string(col) + ",\"context\":" + jstr(typeCtx ? "type" : "identifier") +
+               ",\"expected\":" + (expected.empty() ? "null" : jstr(expected)) +
                ",\"completions\":[";
     for (size_t i = 0; i < items.size(); ++i) {
         if (i) {

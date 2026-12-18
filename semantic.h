@@ -99,6 +99,7 @@ class Analyzer {
     void diag(int line, int col, int length, const string &severity, const string &message);
     const vector<Token> &tokens_;
     string file_;
+    Node *root_ = nullptr;
     vector<Diag> diags_;
     Scope global_;
     vector<unique_ptr<Scope>> scopePool_;
